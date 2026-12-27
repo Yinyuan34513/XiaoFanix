@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'self'" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>小梵桌宠 · 设置</title>
+    <style>
+      :root {
+        --bg: #241a2b;
+        --card: #2f2338;
+        --line: #493352;
+        --txt: #fbeef4;
+        --dim: #bba6c4;
+        --pink: #ff8fb6;
+        --pink-2: #ffc2d6;
+        --ink: #45273e;
+      }
+      * { box-sizing: border-box; }
+      html { color-scheme: dark; }
+      html, body { height: 100%; }
+      body {
+        margin: 0;
+        background: radial-gradient(120% 90% at 100% 0%, #4a2b4f 0%, var(--bg) 55%);
+        color: var(--txt);
+        font: 14px/1.5 "Noto Sans CJK SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+        user-select: none;
+        display: flex;
+        flex-direction: column;
+      }
+      header { padding: 16px 22px 8px; }
+      header h1 { margin: 0; font-size: 19px; letter-spacing: 0.5px; }
+      header p { margin: 2px 0 0; color: var(--dim); font-size: 12px; }
+      main { flex: 1; overflow: auto; padding: 4px 18px 8px; }
+      main::-webkit-scrollbar { width: 6px; }
+      main::-webkit-scrollbar-thumb { background: #5a4266; border-radius: 3px; }
+      section { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 4px 14px 2px; margin-bottom: 10px; }
+      section > h2 { font-size: 12px; font-weight: 600; color: var(--pink-2); margin: 8px 0 0; letter-spacing: 1px; }
+      .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px solid rgba(255, 255, 255, 0.06); }
+      .row:first-of-type { border-top: 0; }
+      .row .label { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; line-height: 1.35; }
+      .row .label small { color: var(--dim); font-size: 11.5px; margin-top: 0; line-height: 1.35; }
+      .switch { position: relative; width: 42px; height: 24px; flex: none; }
+      .switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+      .switch i { position: absolute; inset: 0; border-radius: 999px; background: #4d3a58; transition: background 0.15s; cursor: pointer; }
+      .switch i::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform 0.15s; }
+      .switch input:checked + i { background: var(--pink); }
+      .switch input:checked + i::after { transform: translateX(18px); }
+      .switch input:focus-visible + i { outline: 2px solid var(--pink-2); outline-offset: 2px; }
+      .seg { display: inline-flex; flex: none; background: #241a2b; border-radius: 10px; padding: 3px; gap: 2px; }
+      .seg button { border: 0; background: transparent; color: var(--dim); font: inherit; font-size: 12.5px; padding: 5px 9px; border-radius: 8px; cursor: pointer; white-space: nowrap; }
+      .seg button:hover { color: var(--txt); }
+      .row > .seg, .row > select, .row > .switch { margin-left: auto; }
+      .seg button.on { background: var(--pink); color: var(--ink); font-weight: 700; }
+      .palette { display: flex; gap: 8px; padding: 2px 0 8px; }
+      .palette button { border: 1px solid var(--line); background: #241a2b; color: var(--dim); font: inherit; font-size: 12.5px; padding: 6px 12px; border-radius: 10px; cursor: pointer; white-space: nowrap; }
+      .palette button.on { color: var(--ink); background: var(--pink-2); border-color: var(--pink-2); font-weight: 700; }
+      select { background: #241a2b; color: var(--txt); border: 1px solid var(--line); border-radius: 9px; padding: 5px 8px; font: inherit; font-size: 12.5px; min-width: 92px; }
+      footer { display: flex; align-items: center; justify-content: space-between; padding: 8px 22px 12px; color: var(--dim); font-size: 12px; }
+      #status { display: inline-flex; align-items: center; gap: 6px; }
+      #status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #7bd88f; }
+      #status.busy::before { background: #ffd479; }
+      #status.err::before { background: #ff7c7c; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>小梵桌宠 · 设置</h1>
+      <p>改动即时保存并生效。设置窗口只在打开时加载。</p>
+    </header>
+    <main>
+      <section aria-label="互动">
+        <h2>互动</h2>
+        <div class="row">
+          <span class="label">显示对话气泡<small>待机与互动时显示中文气泡</small></span>
+          <label class="switch"><input id="dialogues" type="checkbox" /><i></i></label>
+        </div>
+        <div class="row">
+          <span class="label">主动回应鼠标停留<small>光标停在身上时她会回头搭话</small></span>
+          <label class="switch"><input id="react" type="checkbox" /><i></i></label>
+        </div>
+        <div class="row">
+          <span class="label">启动时播放爱心邀请<small>启动后弹出「接住她的心」窗口</small></span>
+          <label class="switch"><input id="intro" type="checkbox" /><i></i></label>
+        </div>
+        <div class="row">
+          <span class="label">音量<small>当前构建无语音，仅保存配置</small></span>
+          <select id="volume">
+            <option value="0">静音</option>
+            <option value="35">35%</option>
+            <option value="65">65%</option>
+            <option value="100">100%</option>
+          </select>
+        </div>
+      </section>
+
+      <section aria-label="桌面行为">
+        <h2>桌面行为</h2>
+        <div class="row">
+          <span class="label">电脑空闲 3 分钟后入睡<small>恢复操作时醒来</small></span>
+          <label class="switch"><input id="autoSleep" type="checkbox" /><i></i></label>
+        </div>
+        <div class="row">
+          <span class="label">保持置顶<small>始终显示在其他窗口上方</small></span>
+          <label class="switch"><input id="onTop" type="checkbox" /><i></i></label>
+        </div>
+        <div class="row">
+          <span class="label">空闲时散步<small>按下方模式沿任务栏或桌面自由走动</small></span>
+          <div class="seg" id="mode" role="group" aria-label="散步模式">
+            <button type="button" data-v="off">停下</button>
+            <button type="button" data-v="rail">沿任务栏</button>
+            <button type="button" data-v="free">桌面自由</button>
+          </div>
+        </div>
+      </section>
+
+      <section aria-label="外观">
+        <h2>外观</h2>
+        <div class="row" style="border: 0; padding: 2px 0 0;">
+          <span class="label">大小<small>标准为 254 px（窗口宽）</small></span>
+        </div>
+        <div class="palette" id="size" role="group" aria-label="大小">
+          <button type="button" data-v="192">小号</button>
+          <button type="button" data-v="254">标准</button>
+          <button type="button" data-v="344">大号</button>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <span id="status">已保存</span>
+      <span>XiaoFanix · 保存在 xiaofanix/preferences.json</span>
+    </footer>
+    <script src="settings.js"></script>
+  </body>
+</html>

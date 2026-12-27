@@ -12,6 +12,8 @@ fn main() {
     "roam_menu",
     "roam_answer",
     "roam_picked",
+    "roam_config_get",
+    "roam_config_set",
   ]);
   tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest)).expect("failed to run tauri-build");
 }

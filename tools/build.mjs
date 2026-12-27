@@ -54,7 +54,8 @@ async function bundle(entry, dest, node = false) {
 await bundle('player.mjs', 'player.js')
 if (tauriShell) {
   await bundle('invite-window.mjs', 'invite.js')
-  for (const f of ['pet.html', 'invite.html', 'choose.html', 'preview.html']) emit(f, null, src + f)
+  await bundle('settings-window.mjs', 'settings.js')
+  for (const f of ['pet.html', 'invite.html', 'choose.html', 'preview.html', 'settings.html']) emit(f, null, src + f)
   emit('icon.png', null, 'assets/icon.png')
   console.log('Built', output, files.length, 'files')
   process.exit(0)
@@ -67,7 +68,8 @@ if (web) {
 } else {
   await bundle('main.mjs', 'main.cjs', true)
   await bundle('invite-window.mjs', 'invite.js')
-  for (const f of ['choose.cjs', 'choose.html', 'invite.cjs', 'invite.html', 'preload.cjs', 'pet.html', 'preview.html'])
+  await bundle('settings-window.mjs', 'settings.js')
+  for (const f of ['choose.cjs', 'choose.html', 'invite.cjs', 'invite.html', 'preload.cjs', 'pet.html', 'preview.html', 'settings.html'])
     emit(f, null, src + f)
   emit(
     'package.json',

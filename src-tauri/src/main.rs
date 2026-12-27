@@ -6,7 +6,6 @@
 // 托盘菜单、爱心邀请窗口、选落脚点窗口、空闲计时与设置持久化。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -21,6 +20,7 @@ use tauri::{
   AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl,
   WebviewWindow, WebviewWindowBuilder, Wry,
 };
+use xiaofanix_lib::config::{At, Config, ConfigStore};
 use xiaofanix_lib::store::Store;
 use xiaofanix_lib::xfpk::Archive;
 
@@ -35,27 +35,6 @@ const GESTURES: &str = include_str!("../../desktop/roam/gestures.json");
 const TRAY_PNG: &[u8] = include_bytes!("../icons/tray.png");
 
 struct Shared(Arc<Mutex<Roam>>);
-
-#[derive(Clone, Copy, Serialize, Deserialize)]
-struct At {
-  x: f64,
-  y: f64,
-}
-
-#[derive(Default, Serialize, Deserialize)]
-struct Prefs {
-  w: Option<f64>,
-  volume: Option<i64>,
-  dialogues: Option<bool>,
-  react: Option<bool>,
-  #[serde(rename = "autoSleep")]
-  auto_sleep: Option<bool>,
-  intro: Option<bool>,
-  #[serde(rename = "onTop")]
-  on_top: Option<bool>,
-  mode: Option<String>,
-  at: Option<At>,
-}
 
 struct Roam {
   selftest: bool,
@@ -78,7 +57,7 @@ struct Roam {
   panel: bool,
   panel_gen: u64,
   answer: String,
-  prefs_file: PathBuf,
+  config: Arc<ConfigStore>,
 }
 
 impl Roam {
@@ -125,41 +104,84 @@ fn dirs_home() -> PathBuf {
   std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
 }
 
+fn snapshot(st: &Roam) -> Config {
+  Config {
+    w: st.w,
+    volume: st.volume,
+    dialogues: st.dialogues,
+    react: st.react,
+    auto_sleep: st.auto_sleep,
+    intro: st.intro,
+    on_top: st.on_top,
+    mode: st.mode.clone(),
+    at: st.at.map(|(x, y)| At { x, y }),
+  }
+}
+
+/// 配置写入走 ConfigStore：只更新内存并标脏，后台线程 350 ms 去抖后原子落盘。
 fn remember(app: &AppHandle, st: &Roam) {
   if st.selftest || st.at.is_none() {
     return;
   }
-  let (ax, ay) = st.at.unwrap();
-  let prefs = Prefs {
-    w: Some(st.w),
-    volume: Some(st.volume),
-    dialogues: Some(st.dialogues),
-    react: Some(st.react),
-    auto_sleep: Some(st.auto_sleep),
-    intro: Some(st.intro),
-    on_top: Some(st.on_top),
-    mode: Some(st.mode.clone()),
-    at: Some(At { x: ax, y: ay }),
-  };
-  let write = || -> std::io::Result<()> {
-    if let Some(dir) = st.prefs_file.parent() {
-      fs::create_dir_all(dir)?;
-    }
-    let tmp = st.prefs_file.with_extension("json.tmp");
-    fs::write(&tmp, serde_json::to_vec(&prefs).unwrap_or_default())?;
-    fs::rename(&tmp, &st.prefs_file)
-  };
-  if let Err(e) = write() {
-    eprintln!("无法保存设置: {e}");
-  }
-  sync_tray(app, st);
+  st.config.set(snapshot(st));
+  queue_tray_sync(app);
 }
 
 fn sync_tray(app: &AppHandle, st: &Roam) {
   if let Some(tray) = app.tray_by_id("tray") {
-    if let Ok(menu) = build_menu(app, st) {
+    let menu = if st.fallback { fallback_menu(app) } else { build_menu(app, st) };
+    if let Ok(menu) = menu {
       let _ = tray.set_menu(Some(menu));
     }
+  }
+}
+
+/// 惰性刷新托盘菜单：短时间内的多次状态变化合并成一次重建，并切回主线程操作 GTK 菜单。
+fn queue_tray_sync(app: &AppHandle) {
+  static PENDING: AtomicBool = AtomicBool::new(false);
+  if PENDING.swap(true, Ordering::SeqCst) {
+    return;
+  }
+  let app = app.clone();
+  let _ = std::thread::Builder::new().name("xf-tray-sync".into()).spawn(move || {
+    std::thread::sleep(Duration::from_millis(250));
+    PENDING.store(false, Ordering::SeqCst);
+    let app2 = app.clone();
+    let _ = app.run_on_main_thread(move || {
+      let arc = app2.state::<Shared>().0.clone();
+      let st = arc.lock().unwrap();
+      sync_tray(&app2, &st);
+    });
+  });
+}
+
+/// 托盘图标与完整菜单延迟到主窗口首帧之后在主线程构建（惰性加载界面，不占启动关键路径）。
+fn create_tray(app: &AppHandle) {
+  if app.tray_by_id("tray").is_some() {
+    return;
+  }
+  let menu = {
+    let arc = app.state::<Shared>().0.clone();
+    let st = arc.lock().unwrap();
+    build_menu(app, &st)
+  };
+  let Ok(menu) = menu else { return };
+  let Ok(icon) = tauri::image::Image::from_bytes(TRAY_PNG) else { return };
+  let tray = TrayIconBuilder::with_id("tray")
+    .icon(icon)
+    .tooltip("小梵桌宠 · 小梵剧场　右键菜单")
+    .menu(&menu)
+    .on_tray_icon_event(|tray, ev| {
+      if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
+        let app = tray.app_handle();
+        let arc = app.state::<Shared>().0.clone();
+        let mut st = arc.lock().unwrap();
+        recall(app, &mut st);
+      }
+    })
+    .build(app);
+  if let Err(e) = tray {
+    eprintln!("托盘创建失败（没有 StatusNotifier 宿主时可忽略）: {e}");
   }
 }
 
@@ -210,7 +232,7 @@ fn configure(app: &AppHandle, st: &mut Roam, arrive: bool) {
       "settings": { "mode": st.mode, "react": st.react && !st.selftest, "volume": st.volume, "dialogues": st.dialogues }
     }),
   );
-  sync_tray(app, st);
+  queue_tray_sync(app);
 }
 
 /// 壳页面与媒体统一由本机回环 HTTP 提供：WebKitGTK 的媒体管线只认 http(s)/file（不支持自定义协议 / Blob URL），
@@ -342,6 +364,27 @@ fn invite(app: &AppHandle, st: &mut Roam) {
   }
 }
 
+/// 惰性加载界面：设置窗口只在第一次点托盘「设置…」时创建，页面 settings.html/settings.js
+/// 也在那一刻才从 XFPK 归档按需解压；之后再点只把已有窗口提到前面。
+fn open_settings(app: &AppHandle) {
+  if let Some(w) = app.get_webview_window("settings") {
+    let _ = w.show();
+    let _ = w.unminimize();
+    let _ = w.set_focus();
+    return;
+  }
+  let built = WebviewWindowBuilder::new(app, "settings", page("settings.html"))
+    .title("小梵桌宠 · 设置")
+    .inner_size(420.0, 700.0)
+    .min_inner_size(380.0, 560.0)
+    .resizable(false)
+    .center()
+    .build();
+  if let Err(e) = built {
+    eprintln!("无法打开设置窗口: {e}");
+  }
+}
+
 fn select(app: &AppHandle, st: &mut Roam) {
   if st.panel || st.invitation {
     return;
@@ -395,11 +438,12 @@ fn quit(app: &AppHandle) {
     if !st.fallback && st.label != "落地问候" {
       remember(app, &st);
     }
+    st.config.flush();
     st.ready = false;
     st.panel = false;
     st.invitation = false;
   }
-  for label in ["invite", "choose"] {
+  for label in ["invite", "choose", "settings"] {
     if let Some(w) = app.get_webview_window(label) {
       let _ = w.destroy();
     }
@@ -506,6 +550,7 @@ fn build_menu(app: &AppHandle, st: &Roam) -> tauri::Result<Menu<Wry>> {
     top.push(Box::new(sub));
   }
   top.push(Box::new(item("recall", "回到主屏中央")?));
+  top.push(Box::new(item("settings", "设置…")?));
   top.push(Box::new(item("quit", "退出小梵")?));
 
   let refs: Vec<&dyn tauri::menu::IsMenuItem<Wry>> = top.iter().map(|b| b.as_ref()).collect();
@@ -515,8 +560,9 @@ fn build_menu(app: &AppHandle, st: &Roam) -> tauri::Result<Menu<Wry>> {
 fn fallback_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
   let title = MenuItem::with_id(app, "noop", "小梵桌宠 · 应用内模式（Wayland）", false, None::<&str>)?;
   let show = MenuItem::with_id(app, "recall", "显示窗口", true, None::<&str>)?;
+  let settings = MenuItem::with_id(app, "settings", "设置…", true, None::<&str>)?;
   let quit_item = MenuItem::with_id(app, "quit", "退出小梵", true, None::<&str>)?;
-  Menu::with_items(app, &[&title, &show, &PredefinedMenuItem::separator(app)?, &quit_item])
+  Menu::with_items(app, &[&title, &show, &settings, &PredefinedMenuItem::separator(app)?, &quit_item])
 }
 
 fn on_menu(app: &AppHandle, id: &str) {
@@ -536,6 +582,7 @@ fn on_menu(app: &AppHandle, id: &str) {
       let mut st = arc.lock().unwrap();
       return select(app, &mut st);
     }
+    "settings" => return open_settings(app),
     "home" => return emit(app, "home", Value::Null),
     "turnNow" => return emit(app, "turnNow", Value::Null),
     _ => {}
@@ -587,11 +634,93 @@ fn on_menu(app: &AppHandle, id: &str) {
     remember(app, &st);
   }
   drop(st);
-  let st = arc.lock().unwrap();
-  sync_tray(app, &st);
+  queue_tray_sync(app);
 }
 
 // ───────────────────────────── 命令 ─────────────────────────────
+
+#[tauri::command]
+async fn roam_config_get(app: AppHandle, win: WebviewWindow) -> Result<Config, String> {
+  if win.label() != "settings" {
+    return Err("仅设置窗口可读取配置".into());
+  }
+  let arc = app.state::<Shared>().0.clone();
+  let st = arc.lock().unwrap();
+  Ok(snapshot(&st))
+}
+
+#[tauri::command]
+async fn roam_config_set(app: AppHandle, win: WebviewWindow, patch: Value) -> Result<Config, String> {
+  if win.label() != "settings" {
+    return Err("仅设置窗口可修改配置".into());
+  }
+  let arc = app.state::<Shared>().0.clone();
+  let mut st = arc.lock().unwrap();
+  let mut resized = false;
+  if let Some(v) = patch.get("dialogues").and_then(|v| v.as_bool()) {
+    if st.dialogues != v {
+      st.dialogues = v;
+      emit(&app, "dialogues", json!(st.dialogues));
+      if !st.dialogues && st.label == "待机" {
+        emit(&app, "act", json!("shush"));
+      }
+    }
+  }
+  if let Some(v) = patch.get("react").and_then(|v| v.as_bool()) {
+    if st.react != v {
+      st.react = v;
+      emit(&app, "react", json!(st.react));
+    }
+  }
+  if let Some(v) = patch.get("autoSleep").and_then(|v| v.as_bool()) {
+    if st.auto_sleep != v {
+      st.auto_sleep = v;
+      if !st.auto_sleep {
+        emit(&app, "idleTime", json!(0));
+      }
+    }
+  }
+  if let Some(v) = patch.get("intro").and_then(|v| v.as_bool()) {
+    st.intro = v;
+  }
+  if let Some(v) = patch.get("onTop").and_then(|v| v.as_bool()) {
+    if st.on_top != v {
+      st.on_top = v;
+      if let Some(w) = app.get_webview_window("main") {
+        let _ = w.set_always_on_top(st.on_top);
+      }
+    }
+  }
+  if let Some(v) = patch.get("mode").and_then(|v| v.as_str()) {
+    if !["off", "free", "rail"].contains(&v) {
+      return Err("非法的散步模式".into());
+    }
+    if st.mode != v {
+      st.mode = v.to_string();
+      emit(&app, "mode", json!(v));
+    }
+  }
+  if let Some(v) = patch.get("volume").and_then(|v| v.as_i64()) {
+    if ![0, 35, 65, 100].contains(&v) {
+      return Err("非法的音量".into());
+    }
+    st.volume = v;
+  }
+  if let Some(v) = patch.get("w").and_then(|v| v.as_f64()) {
+    if ![192.0, 254.0, 344.0].iter().any(|s| (*s - v).abs() < 0.5) {
+      return Err("非法的窗口宽度".into());
+    }
+    if (st.w - v).abs() >= 0.5 {
+      st.w = v;
+      resized = true;
+    }
+  }
+  if resized {
+    configure(&app, &mut st, false);
+  }
+  remember(&app, &st);
+  Ok(snapshot(&st))
+}
 
 #[tauri::command]
 async fn roam_debug(msg: String) {
@@ -651,9 +780,7 @@ async fn roam_status(app: AppHandle, win: WebviewWindow, s: String) {
   let changed = was != st.napping();
   drop(st);
   if changed {
-    let arc2 = app.state::<Shared>().0.clone();
-    let st = arc2.lock().unwrap();
-    sync_tray(&app, &st);
+    queue_tray_sync(&app);
   }
 }
 
@@ -1126,6 +1253,28 @@ fn run_selftest(app: AppHandle, arc: Arc<Mutex<Roam>>, finished: Arc<AtomicBool>
   }
   println!("INVITE PASS");
 
+  // 惰性设置窗口：按需创建，页面在打开时才从 XFPK 归档解压，随后关闭
+  open_settings(&app);
+  let t0 = Instant::now();
+  while app.get_webview_window("settings").is_none() {
+    if t0.elapsed() > Duration::from_millis(3000) {
+      return Err("Settings window did not open".into());
+    }
+    sleep(30);
+  }
+  sleep(1800);
+  if let Some(w) = app.get_webview_window("settings") {
+    let _ = w.close();
+  }
+  let t0 = Instant::now();
+  while app.get_webview_window("settings").is_some() {
+    if t0.elapsed() > Duration::from_millis(2500) {
+      return Err("Settings window did not close".into());
+    }
+    sleep(30);
+  }
+  println!("SETTINGS PASS");
+
   finished.store(true, Ordering::SeqCst);
   println!("TAURI ROAM PASS");
   Ok(())
@@ -1233,38 +1382,24 @@ fn main() {
         ]);
       }
 
-      // 设置
-      let prefs_file = prefs_dir(selftest).join("preferences.json");
-      let saved: Prefs = if selftest {
-        Prefs::default()
-      } else {
-        fs::read(&prefs_file)
-          .ok()
-          .and_then(|b| serde_json::from_slice::<Prefs>(&b).ok())
-          .unwrap_or_default()
-      };
-      let w = saved.w.filter(|n| [192.0, 254.0, 344.0].contains(n)).unwrap_or(254.0);
-      let mode = saved
-        .mode
-        .clone()
-        .filter(|m| ["off", "free", "rail"].contains(&m.as_str()))
-        .unwrap_or_else(|| "off".into());
-      let volume = saved.volume.filter(|v| [0, 35, 65, 100].contains(v)).unwrap_or(65);
-      let at = saved.at.filter(|a| a.x.is_finite() && a.y.is_finite()).map(|a| (a.x, a.y));
+      // 配置系统：ConfigStore 惰性读取（首次 get() 才读盘，缺失/损坏字段退回默认并校验归一化），
+      // 之后所有改动只更新内存，由后台线程 350 ms 去抖后原子落盘（退出时 flush 兜底）。
+      let config = ConfigStore::new(prefs_dir(selftest).join("preferences.json"), !selftest);
+      let saved = config.get();
 
       let roam = Roam {
         selftest,
         fallback,
-        w,
-        volume,
-        dialogues: saved.dialogues.unwrap_or(true),
-        react: saved.react.unwrap_or(true),
-        auto_sleep: saved.auto_sleep.unwrap_or(true),
-        intro: saved.intro.unwrap_or(false),
-        on_top: saved.on_top.unwrap_or(true),
-        mode,
+        w: saved.w,
+        volume: saved.volume,
+        dialogues: saved.dialogues,
+        react: saved.react,
+        auto_sleep: saved.auto_sleep,
+        intro: saved.intro,
+        on_top: saved.on_top,
+        mode: saved.mode.clone(),
         label: String::new(),
-        at,
+        at: saved.at.map(|a| (a.x, a.y)),
         area: (0.0, 0.0, 0.0, 0.0),
         can_hit: false,
         ready: false,
@@ -1272,7 +1407,7 @@ fn main() {
         panel: false,
         panel_gen: 0,
         answer: "cancel".into(),
-        prefs_file,
+        config,
       };
       let arc = Arc::new(Mutex::new(roam));
       app.manage(Shared(arc.clone()));
@@ -1327,24 +1462,15 @@ fn main() {
         .build()?;
       let _ = win.set_ignore_cursor_events(true);
 
-      // 托盘
-      if let Ok(menu) = build_menu(&handle, &arc.lock().unwrap()) {
-        let tray = TrayIconBuilder::with_id("tray")
-          .icon(tauri::image::Image::from_bytes(TRAY_PNG)?)
-          .tooltip("小梵桌宠 · 小梵剧场　右键菜单")
-          .menu(&menu)
-          .on_tray_icon_event(|tray, ev| {
-            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
-              let app = tray.app_handle();
-              let arc = app.state::<Shared>().0.clone();
-              let mut st = arc.lock().unwrap();
-              recall(app, &mut st);
-            }
-          })
-          .build(app);
-        if let Err(e) = tray {
-          eprintln!("托盘创建失败（没有 StatusNotifier 宿主时可忽略）: {e}");
-        }
+      // 托盘：推迟到主窗口首帧之后在主线程按需构建（惰性加载界面：菜单构建与 StatusNotifier 注册
+      // 不占启动关键路径）。
+      {
+        let handle2 = handle.clone();
+        std::thread::spawn(move || {
+          std::thread::sleep(Duration::from_millis(180));
+          let app2 = handle2.clone();
+          let _ = handle2.run_on_main_thread(move || create_tray(&app2));
+        });
       }
 
       // 全局光标轮询（36 ms）：把光标相对窗口坐标喂给渲染端，由其按轮廓判定是否命中
@@ -1479,7 +1605,9 @@ fn main() {
       roam_invite,
       roam_menu,
       roam_answer,
-      roam_picked
+      roam_picked,
+      roam_config_get,
+      roam_config_set
     ])
     .build(tauri::generate_context!())
     .expect("error while building XiaoFanix")

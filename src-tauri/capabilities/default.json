@@ -5,7 +5,8 @@
   "windows": [
     "main",
     "invite",
-    "choose"
+    "choose",
+    "settings"
   ],
   "remote": {
     "urls": [
@@ -25,6 +26,8 @@
     "allow-roam-invite",
     "allow-roam-menu",
     "allow-roam-answer",
-    "allow-roam-picked"
+    "allow-roam-picked",
+    "allow-roam-config-get",
+    "allow-roam-config-set"
   ]
 }
