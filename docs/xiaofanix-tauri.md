@@ -6,11 +6,12 @@ XiaoFanix 用 Tauri v2（Rust 后端 + 系统 WebKitGTK 渲染）替换了 Elect
 
 | 产物 | Electron 版（linux-dev `6e44df0` 构建） | XiaoFanix（Tauri v2） | 变化 |
 |---|---:|---:|---:|
-| `.deb` | 239.4 MB（239,383,822 B） | **144.4 MB**（144,438,424 B） | −94.9 MB（−39.6%） |
-| AppImage | 267.5 MB（267,500,024 B） | **223.1 MB**（223,144,440 B） | −44.4 MB（−16.6%） |
-| 主程序 | Electron 二进制 + 运行时约 235 MB | `xiaofanix` 二进制 **6.65 MB**（Rust + 系统 WebKitGTK） | 运行时改为调用系统库 |
+| `.deb` | 239.4 MB（239,383,822 B） | **144.8 MB**（144,796,146 B） | −94.6 MB（−39.5%） |
+| AppImage | 267.5 MB（267,500,024 B） | **223.5 MB**（223,472,120 B） | −44.0 MB（−16.5%） |
+| 主程序 | Electron 二进制 + 运行时约 235 MB | `xiaofanix` 二进制 **6.89 MB**（Rust + 系统 WebKitGTK + zstd） | 运行时改为调用系统库 |
 
-- 解压后 deb 安装体积（`Installed-Size`）约 148 MB，其中 139 MB 是 `usr/lib/XiaoFanix/` 下的素材与播放器（135 MB 素材 + 3.6 MB `player.js` 等）。
+- 解压后 deb 安装体积约 148 MB：`usr/lib/XiaoFanix/` 下只剩 **1 个** `xiaofanix.xfpk`（141,093,761 B = 134.56 MiB，189 个条目，索引 10,482 B）；它把 137.79 MiB 的素材与播放器按每素材独立 zstd 压缩后装进一个归档（30 个素材压小、159 个已压缩媒体（webm/webp）zstd 后反而变大，原样存储并保留 CRC 与偏移）。
+- 与上一版散文件 Tauri 包（deb 144.4 MB / AppImage 223.1 MB）相比，包体没有变小（deb 自身已用 xz 整体压缩，归档内的 zstd 帧无法被二次压缩，二进制因链接 zstd 多约 0.24 MB）；换来的是单文件资源、按需解压与更快启动（见 §3.6）。
 - AppImage 体积比 deb 多出的约 79 MB 是打包进去的 WebKitGTK/GTK/GStreamer 运行库（`bundleMediaFramework: false`，不重复打包整套媒体插件）。AppImage 运行时会把系统 GStreamer 插件目录补进 `GST_PLUGIN_*` 搜索路径，因此宿主需要装有 WebKitGTK 对应的 GStreamer 插件（base/good/bad/libav，deb 已用 `Depends` 声明）；缺少时页面能开，但视频无法解码。
 
 素材（`assets/clips/*.webm` 约 84.8 MB、`assets/clips/frames/*.webp` 约 50 MB，合计约 135 MB）是内容本身，任何外壳都要带，不能靠换框架消掉；能省的是 Electron 自带的运行时部分。
@@ -27,7 +28,7 @@ xiaofanix (src-tauri/src/main.rs)
  │   ├─ shim/roam.js    把 window.roam（原 Electron preload 接口）映射到 Tauri 命令/事件
  │   ├─ shim/invite.js  window.answer(v) → roam_answer
  │   └─ shim/choose.js  点击/按 Esc → roam_picked(x, y)
- └─ 资源根目录：XIAOFANIX_ROOT → 资源目录 → 可执行文件旁 ../lib/xiaofanix → ../share/xiaofanix → 开发目录 .build/release
+ └─ 资源来源：XIAOFANIX_ROOT → 安装资源目录 xiaofanix.xfpk → 可执行文件旁 ../lib/XiaoFanix/xiaofanix.xfpk → 开发目录 .build/xiaofanix.xfpk →（回退）散文件目录 .build/release
 ```
 
 - **桥接**：`window.roam` 的 `init / ready / status / place / hit / pick / invite / menu / receive` 映射到 11 个 `#[tauri::command]`（`roam_init`、`roam_status`、`roam_place`、`roam_hit`、`roam_pick`、`roam_invite`、`roam_menu`、`roam_answer`、`roam_picked`、`roam_ready`、`roam_debug`）；主进程 → 渲染端统一走一个 Tauri 事件 `roam`，载荷为 `[key, payload]`（`config / hit / idleTime / answer / level / react / drop / mode / dialogues / go / home / act / turnNow / choose / resume` 等）。
@@ -45,9 +46,15 @@ xiaofanix (src-tauri/src/main.rs)
    因为页面不再是 Tauri 默认协议来源，`src-tauri/build.rs` 用 `AppManifest` 为 11 个命令生成 `allow-roam-*` 权限，`capabilities/default.json` 的 `remote.urls` 允许 `http://127.0.0.1:*`；IPC 走 `window.ipc.postMessage` 回退通道。
 2. **默认启用 GStreamer playbin3（`WEBKIT_GST_USE_PLAYBIN3=1`）**。
    WebKitGTK 2.50.4 默认路径下，带 alpha 通道的 VP9 WebM 经 http 播放会卡在第 4 帧左右（`codec-alpha=true`；同文件 `file://` 播放正常，无 alpha 的 VP9/VP8 http 播放也正常），切到 playbin3 后正常实时播放。`main()` 在 Linux 上默认设置该环境变量（用户已有设置时不覆盖）。
-3. **壳层构建目标拆分**：`node tools/build.mjs --tauri` 只产出 6 个引导文件到 `.build/tauri/`（`pet.html / player.js / invite.html / invite.js / preview.html / icon.png`，共约 3.6 MB）供 Tauri 嵌入；135 MB 素材由 `tauri.conf.json` 的 `bundle.resources` 作为普通文件随包安装到 `usr/lib/xiaofanix/`，运行时按上述资源根目录查找。Electron 版的原构建命令保留不变。
+3. **壳层构建目标拆分**：`node tools/build.mjs --tauri` 产出引导页到 `.build/tauri/` 供 Tauri 嵌入；素材与这些引导页一起由 Rust 打包器 `xfpack` 打成单个 `.build/xiaofanix.xfpk`，`tauri.conf.json` 的 `bundle.resources` 只分发这一个文件到 `usr/lib/XiaoFanix/xiaofanix.xfpk`。Electron 版的原构建命令保留不变。
 4. **播放器只加了一处调试输出**：`desktop/roam/player.mjs` 在 `<video>` 的 `error` 事件里多打一行 `native.debug(...)`（经 `roam_debug` 输出到 stderr），其余播放逻辑未改。
-5. **托盘 / 菜单 / 窗口** 全部用 Tauri 原生 API 重写（`TrayIconBuilder`、`Menu`、`WebviewWindowBuilder`），菜单项 ID 与语义沿用 Electron 版：`act:<key>`（look/toast/剧场动作/yawn/nap/sleep/wake/entry/lift/tipsy/heart/call/smile/poke/shush/jealous/point/bye/tour/demo/turn/sip/pat）、`invite`、`select`、`home`、`turnNow`、`toggle:{autoSleep,dialogues,react,intro,onTop}`、`mode:{rail,free,off}`、`size:{192,254,344}`、`recall`、`quit`。
+5. **XFPK 资源归档（Rust 侧实现，`src-tauri/src/xfpk.rs` + `store.rs` + `bin/xfpack.rs`）**：
+   - 格式：32 B 文件头（magic `XFPKv1`、索引偏移/长度）→ 索引（条目数 + 每条的路径、flags、CRC-32、`raw_len`、`comp_len`、`data_offset`）→ 按 8 字节对齐的数据区。每个素材单独一块、单独 zstd 压缩（文本类 html/js 用 level 19，媒体用 level 3；压不小的媒体原样存），不依赖任何整包解压。
+   - 打包：`xfpack` 用多线程并行压缩并生成偏移表；`xfpack list` 列出索引，`xfpack verify --threads N` 多线程全量解压并校验 CRC（本机 2 vCPU：4 线程 73 ms / 1 线程 85 ms 解完 137.79 MiB）。`beforeBuildCommand` 会自动执行 `cargo build --release --bin xfpack` 并重打归档。
+   - 运行时：启动只读索引（约 10 KB）；HTTP 服务收到素材请求后由 2–4 个解压线程组成的线程池按偏移 `pread` + zstd 解压（同一素材的并发请求合并为一次，single-flight），结果进入 64 MiB LRU 缓存（`XIAOFANIX_CACHE_MB` 可调）；`Range` 请求直接在解压后的内存切片上返回 206。线程池个数 = `available_parallelism` 夹到 2–4。
+   - 启动预取：`pet.html / player.js / invite.* / choose.html / icon.png / clips/30-Entry.webm / clips/idle.webm` 在 GTK/WebKit 初始化期间由解压线程提前解码，窗口首批请求命中缓存（调试日志里 0.0 ms）。
+   - 实测（Xvfb，`--roam-check` 进程启动 → 渲染端首次报「落地问候」）：散文件旧版中位 1.199 s（4 次）→ XFPK + 预取版中位 0.817 s（6 次，另 1 次冷启动 1.40 s）；两组测量跨了系统的多次重启，存在环境噪声，量级仅供参考。已安装 deb 与 AppImage 的 `--roam-check` 均 `TAURI ROAM PASS`。
+6. **托盘 / 菜单 / 窗口** 全部用 Tauri 原生 API 重写（`TrayIconBuilder`、`Menu`、`WebviewWindowBuilder`），菜单项 ID 与语义沿用 Electron 版：`act:<key>`（look/toast/剧场动作/yawn/nap/sleep/wake/entry/lift/tipsy/heart/call/smile/poke/shush/jealous/point/bye/tour/demo/turn/sip/pat）、`invite`、`select`、`home`、`turnNow`、`toggle:{autoSleep,dialogues,react,intro,onTop}`、`mode:{rail,free,off}`、`size:{192,254,344}`、`recall`、`quit`。
 
 ## 4. 构建
 
@@ -61,9 +68,14 @@ sudo apt-get install -y pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev libayatana
 # Rust stable（rustup）+ Node 22；Tauri CLI 2：
 npm i @tauri-apps/cli@^2
 npm ci --ignore-scripts
-node tools/build.mjs --release   # 产出 .build/release（播放器 + 素材副本，运行期资源根）
+node tools/build.mjs --release   # 产出 .build/release（播放器 + 素材副本，xfpack 的输入）
 node tools/build.mjs --tauri     # 产出 .build/tauri（嵌入用轻量页）
-npx tauri build                  # 生成 deb 与 AppImage（beforeBuildCommand 已串起上面两条）
+npx tauri build                  # 生成 deb 与 AppImage（beforeBuildCommand 自动：上面两条 + 编译 xfpack + 打 .build/xiaofanix.xfpk）
+
+# 手动使用归档工具：
+cargo run --release --bin xfpack --manifest-path src-tauri/Cargo.toml -- .build/release .build/xiaofanix.xfpk --threads 4
+src-tauri/target/release/xfpack list .build/xiaofanix.xfpk
+src-tauri/target/release/xfpack verify .build/xiaofanix.xfpk --threads 4
 ```
 
 运行期依赖：系统需有 `libwebkit2gtk-4.1-0`（deb 已声明 `Depends`）与上述 GStreamer 插件（WebKit 播放 VP9 alpha 视频用）。
@@ -71,7 +83,7 @@ npx tauri build                  # 生成 deb 与 AppImage（beforeBuildCommand 
 ## 5. 自测（`--roam-check`，精简版）
 
 ```sh
-XIAOFANIX_ROOT=.build/release xvfb-run -a -s "-screen 0 1600x900x24" ./xiaofanix --roam-check
+XIAOFANIX_ROOT=.build/xiaofanix.xfpk xvfb-run -a -s "-screen 0 1600x900x24" ./xiaofanix --roam-check
 ```
 
 判定顺序（全部通过才打印 `TAURI ROAM PASS` 并退出码 0，否则 110 s 超时或断言失败退出码 1）：

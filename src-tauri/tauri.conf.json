@@ -5,7 +5,7 @@
   "version": "0.2.8",
   "identifier": "org.xiaofanix.pet",
   "build": {
-    "beforeBuildCommand": "node tools/build.mjs --release && node tools/build.mjs --tauri",
+    "beforeBuildCommand": "node tools/build.mjs --release && node tools/build.mjs --tauri && cargo build --release --bin xfpack --manifest-path src-tauri/Cargo.toml && src-tauri/target/release/xfpack .build/release .build/xiaofanix.xfpk",
     "frontendDist": "../.build/tauri"
   },
   "app": {
@@ -31,14 +31,7 @@
       "icons/icon.png"
     ],
     "resources": {
-      "../.build/release/clips": "clips",
-      "../.build/release/player.js": "player.js",
-      "../.build/release/pet.html": "pet.html",
-      "../.build/release/preview.html": "preview.html",
-      "../.build/release/invite.html": "invite.html",
-      "../.build/release/invite.js": "invite.js",
-      "../.build/release/icon.png": "icon.png",
-      "../.build/release/choose.html": "choose.html"
+      "../.build/xiaofanix.xfpk": "xiaofanix.xfpk"
     },
     "linux": {
       "deb": {

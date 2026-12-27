@@ -21,6 +21,8 @@ use tauri::{
   AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl,
   WebviewWindow, WebviewWindowBuilder, Wry,
 };
+use xiaofanix_lib::store::Store;
+use xiaofanix_lib::xfpk::Archive;
 
 const MARGIN: f64 = 78.0;
 const GROUND: f64 = 1315.0;
@@ -225,22 +227,29 @@ fn page(name: &str) -> WebviewUrl {
   }
 }
 
-fn start_shell_server(root: Option<PathBuf>) -> u16 {
+/// 资源来源：XFPK 归档（发布形态，默认）或散文件目录（开发 / XIAOFANIX_ROOT 指向目录时）。
+#[derive(Clone)]
+enum Source {
+  Dir(PathBuf),
+  Pack(Arc<Store>),
+}
+
+fn start_shell_server(source: Option<Source>) -> u16 {
   let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind shell server");
   let port = listener.local_addr().expect("shell server addr").port();
   std::thread::spawn(move || {
     for stream in listener.incoming() {
       let Ok(stream) = stream else { continue };
-      let root = root.clone();
+      let source = source.clone();
       std::thread::spawn(move || {
-        let _ = handle_shell_conn(stream, root);
+        let _ = handle_shell_conn(stream, source);
       });
     }
   });
   port
 }
 
-fn handle_shell_conn(mut stream: TcpStream, root: Option<PathBuf>) -> std::io::Result<()> {
+fn handle_shell_conn(mut stream: TcpStream, source: Option<Source>) -> std::io::Result<()> {
   let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
   let _ = stream.set_write_timeout(Some(Duration::from_secs(20)));
   let mut buf = Vec::with_capacity(2048);
@@ -272,12 +281,13 @@ fn handle_shell_conn(mut stream: TcpStream, root: Option<PathBuf>) -> std::io::R
       }
     }
     let req = rb.body(Vec::new()).unwrap();
-    match &root {
-      Some(r) => serve_file(r, &req),
+    match &source {
+      Some(Source::Dir(r)) => serve_file(r, &req),
+      Some(Source::Pack(store)) => serve_pack(store, &req),
       None => http::Response::builder()
         .status(404)
         .header(http::header::CONTENT_TYPE, "text/plain")
-        .body(b"no resource root".to_vec())
+        .body(b"no resource source".to_vec())
         .unwrap(),
     }
   };
@@ -860,34 +870,171 @@ fn serve_file(root: &Path, req: &http::Request<Vec<u8>>) -> http::Response<Vec<u
     .unwrap()
 }
 
+/// 从 XFPK 归档按需读取单个素材：解压交给线程池并行执行，结果进入 LRU 缓存；
+/// 之后的 Range 请求直接命中缓存切片（`<video>` 播放时会连续发多个 Range）。
+fn serve_pack(store: &Store, req: &http::Request<Vec<u8>>) -> http::Response<Vec<u8>> {
+  let bad = |code: u16, msg: &str| {
+    http::Response::builder()
+      .status(code)
+      .header(http::header::CONTENT_TYPE, "text/plain; charset=utf-8")
+      .body(msg.as_bytes().to_vec())
+      .unwrap()
+  };
+  let rel = percent_decode(req.uri().path().trim_start_matches('/'));
+  if rel.is_empty() || rel.starts_with('/') || rel.split('/').any(|c| c == ".." || c == "\\") {
+    return bad(403, "forbidden");
+  }
+  let t0 = Instant::now();
+  let data = match store.get(&rel) {
+    Ok(d) => d,
+    Err(e) if e == "not found" => return bad(404, "not found"),
+    Err(e) => {
+      eprintln!("xfpk 解压失败 {rel}: {e}");
+      return bad(500, "decode failed");
+    }
+  };
+  let mime = mime_for(&rel);
+  let len = data.len() as u64;
+  let debug = std::env::var_os("XIAOFANIX_DEBUG").is_some();
+  if let Some(range) = req.headers().get(http::header::RANGE).and_then(|v| v.to_str().ok()) {
+    if let Some(spec) = range.strip_prefix("bytes=") {
+      let first = spec.split(',').next().unwrap_or("");
+      let (s, e) = first.split_once('-').unwrap_or(("", ""));
+      let parse = |t: &str| t.parse::<u64>().ok();
+      let rng = match (parse(s), parse(e)) {
+        (Some(start), Some(end)) => Some((start, end.min(len.saturating_sub(1)))),
+        (Some(start), None) => Some((start, len.saturating_sub(1))),
+        (None, Some(suffix)) => Some((len.saturating_sub(suffix), len.saturating_sub(1))),
+        _ => None,
+      };
+      if let Some((start, end)) = rng {
+        if start <= end && start < len {
+          let body = data[start as usize..=end as usize].to_vec();
+          if debug {
+            eprintln!("[xfpk] {rel} range {start}-{end}/{len} ({:.1} ms)", t0.elapsed().as_secs_f64() * 1e3);
+          }
+          return http::Response::builder()
+            .status(206)
+            .header(http::header::CONTENT_TYPE, mime)
+            .header(http::header::ACCEPT_RANGES, "bytes")
+            .header(http::header::CONTENT_RANGE, format!("bytes {start}-{end}/{len}"))
+            .header(http::header::CONTENT_LENGTH, body.len().to_string())
+            .header(http::header::CACHE_CONTROL, "no-store")
+            .body(body)
+            .unwrap();
+        }
+      }
+      return http::Response::builder()
+        .status(416)
+        .header(http::header::CONTENT_RANGE, format!("bytes */{len}"))
+        .body(Vec::new())
+        .unwrap();
+    }
+  }
+  if debug {
+    eprintln!("[xfpk] {rel} full {len} ({:.1} ms)", t0.elapsed().as_secs_f64() * 1e3);
+  }
+  http::Response::builder()
+    .status(200)
+    .header(http::header::CONTENT_TYPE, mime)
+    .header(http::header::ACCEPT_RANGES, "bytes")
+    .header(http::header::CONTENT_LENGTH, len.to_string())
+    .header(http::header::CACHE_CONTROL, "no-store")
+    .body(data.to_vec())
+    .unwrap()
+}
+
 fn has_assets(dir: &Path) -> bool {
   dir.join("pet.html").is_file() && dir.join("clips").is_dir()
 }
 
-/// 找资源根目录：环境变量 → 安装资源目录 → 可执行文件旁 → 开发目录。
-fn resolve_root(app: &AppHandle) -> Option<PathBuf> {
-  let mut cands: Vec<PathBuf> = Vec::new();
-  if let Some(p) = std::env::var_os("XIAOFANIX_ROOT") {
-    cands.push(PathBuf::from(p));
+/// 尝试把文件当作 XFPK 归档打开：建立索引常驻 + 启动解压线程池 + LRU 缓存。
+fn open_pack(path: &Path) -> Option<Source> {
+  if !path.is_file() {
+    return None;
   }
+  match Archive::open(path) {
+    Ok(a) => {
+      let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(2, 4);
+      let cache_mb: usize = std::env::var("XIAOFANIX_CACHE_MB").ok().and_then(|v| v.parse().ok()).unwrap_or(64);
+      let store = Store::new(a, workers, cache_mb.saturating_mul(1024 * 1024));
+      if std::env::var_os("XIAOFANIX_DEBUG").is_some() {
+        eprintln!(
+          "[xfpk] opened {} — {} files, archive {:.2} MiB, index {} B, workers {}, cache {} MiB",
+          path.display(),
+          store.archive().entry_count(),
+          (store.archive().comp_total + store.archive().index_len + 32) as f64 / 1048576.0,
+          store.archive().index_len,
+          store.workers,
+          cache_mb
+        );
+      }
+      Some(Source::Pack(Arc::new(store)))
+    }
+    Err(e) => {
+      eprintln!("无法打开资源归档 {}: {e}", path.display());
+      None
+    }
+  }
+}
+
+/// 找资源来源：XIAOFANIX_ROOT（归档文件或目录）→ 安装资源目录的 xiaofanix.xfpk → 可执行文件旁 →
+/// 开发目录 → 回退旧的散文件目录（pet.html + clips/）。
+fn resolve_source(app: &AppHandle) -> Option<Source> {
+  if let Some(p) = std::env::var_os("XIAOFANIX_ROOT") {
+    let p = PathBuf::from(p);
+    if let Some(s) = open_pack(&p) {
+      return Some(s);
+    }
+    if has_assets(&p) {
+      return Some(Source::Dir(p));
+    }
+    if let Some(s) = open_pack(&p.join("xiaofanix.xfpk")) {
+      return Some(s);
+    }
+  }
+  let mut packs: Vec<PathBuf> = Vec::new();
   if let Ok(dir) = app.path().resource_dir() {
-    cands.push(dir.clone());
-    cands.push(dir.join("resources"));
+    packs.push(dir.join("xiaofanix.xfpk"));
+    packs.push(dir.join("resources/xiaofanix.xfpk"));
   }
   if let Ok(exe) = std::env::current_exe() {
     if let Some(dir) = exe.parent() {
-      cands.push(dir.to_path_buf());
-      cands.push(dir.join("../lib/xiaofanix"));
-      cands.push(dir.join("../lib/XiaoFanix"));
-      cands.push(dir.join("../share/xiaofanix"));
-      cands.push(dir.join("../share/XiaoFanix"));
+      packs.push(dir.join("xiaofanix.xfpk"));
+      for sub in ["../lib/xiaofanix", "../lib/XiaoFanix", "../share/xiaofanix", "../share/XiaoFanix", "../Resources"] {
+        packs.push(dir.join(sub).join("xiaofanix.xfpk"));
+      }
     }
   }
   if let Ok(cwd) = std::env::current_dir() {
-    cands.push(cwd.join(".build/release"));
-    cands.push(cwd.join("../../.build/release"));
+    packs.push(cwd.join(".build/xiaofanix.xfpk"));
+    packs.push(cwd.join("../../.build/xiaofanix.xfpk"));
   }
-  cands.into_iter().find(|p| has_assets(p))
+  for p in &packs {
+    if let Some(s) = open_pack(p) {
+      return Some(s);
+    }
+  }
+  // 回退：散文件目录（旧布局 / 开发）
+  let mut dirs: Vec<PathBuf> = Vec::new();
+  if let Ok(dir) = app.path().resource_dir() {
+    dirs.push(dir.clone());
+    dirs.push(dir.join("resources"));
+  }
+  if let Ok(exe) = std::env::current_exe() {
+    if let Some(dir) = exe.parent() {
+      dirs.push(dir.to_path_buf());
+      dirs.push(dir.join("../lib/xiaofanix"));
+      dirs.push(dir.join("../lib/XiaoFanix"));
+      dirs.push(dir.join("../share/xiaofanix"));
+      dirs.push(dir.join("../share/XiaoFanix"));
+    }
+  }
+  if let Ok(cwd) = std::env::current_dir() {
+    dirs.push(cwd.join(".build/release"));
+    dirs.push(cwd.join("../../.build/release"));
+  }
+  dirs.into_iter().find(|p| has_assets(p)).map(Source::Dir)
 }
 
 // ───────────────────────────── 空闲时间（X11 ScreenSaver 扩展） ─────────────────────────────
@@ -1066,11 +1213,25 @@ fn main() {
     }))
     .setup(move |app| {
       let handle = app.handle().clone();
-      let root = resolve_root(&handle);
-      if root.is_none() {
-        eprintln!("警告：找不到 clips 资源目录（可用 XIAOFANIX_ROOT 指定）");
+      let source = resolve_source(&handle);
+      if source.is_none() {
+        eprintln!("警告：找不到资源归档 xiaofanix.xfpk 或 clips 目录（可用 XIAOFANIX_ROOT 指定）");
       }
-      let _ = SHELL_PORT.set(start_shell_server(root.clone()));
+      let _ = SHELL_PORT.set(start_shell_server(source.clone()));
+      // 预取：壳页面/脚本/图标与开场视频在解压线程里提前准备好（与 GTK/WebKit 初始化并行），
+      // 窗口发出首批 HTTP 请求时直接命中缓存，不占启动关键路径。
+      if let Some(Source::Pack(store)) = &source {
+        store.prefetch(&[
+          "pet.html",
+          "player.js",
+          "invite.html",
+          "invite.js",
+          "choose.html",
+          "icon.png",
+          "clips/30-Entry.webm",
+          "clips/idle.webm",
+        ]);
+      }
 
       // 设置
       let prefs_file = prefs_dir(selftest).join("preferences.json");
@@ -1325,36 +1486,3 @@ fn main() {
     .run(|_app_handle, _event| {});
 }
 
-/// （保留）资源目录缓存辅助。
-#[allow(dead_code)]
-fn resolve_root_cached() -> Option<PathBuf> {
-  use std::sync::OnceLock;
-  static CACHE: OnceLock<Option<PathBuf>> = OnceLock::new();
-  CACHE.get_or_init(cached_root).clone()
-}
-
-#[allow(dead_code)]
-fn cached_root() -> Option<PathBuf> {
-  if let Some(p) = std::env::var_os("XIAOFANIX_ROOT") {
-    let p = PathBuf::from(p);
-    if has_assets(&p) {
-      return Some(p);
-    }
-  }
-  let mut cands: Vec<PathBuf> = Vec::new();
-  if let Ok(exe) = std::env::current_exe() {
-    if let Some(dir) = exe.parent() {
-      cands.push(dir.to_path_buf());
-      cands.push(dir.join("../lib/xiaofanix"));
-      cands.push(dir.join("../lib/XiaoFanix"));
-      cands.push(dir.join("../share/xiaofanix"));
-      cands.push(dir.join("../share/XiaoFanix"));
-      cands.push(dir.join("../Resources"));
-    }
-  }
-  if let Ok(cwd) = std::env::current_dir() {
-    cands.push(cwd.join(".build/release"));
-    cands.push(cwd.join("../../.build/release"));
-  }
-  cands.into_iter().find(|p| has_assets(p))
-}
