@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-roam-init"
+description = "Enables the roam_init command without any pre-configured scope."
+commands.allow = ["roam_init"]
+
+[[permission]]
+identifier = "deny-roam-init"
+description = "Denies the roam_init command without any pre-configured scope."
+commands.deny = ["roam_init"]

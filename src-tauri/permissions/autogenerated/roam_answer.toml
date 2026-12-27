@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-roam-answer"
+description = "Enables the roam_answer command without any pre-configured scope."
+commands.allow = ["roam_answer"]
+
+[[permission]]
+identifier = "deny-roam-answer"
+description = "Denies the roam_answer command without any pre-configured scope."
+commands.deny = ["roam_answer"]

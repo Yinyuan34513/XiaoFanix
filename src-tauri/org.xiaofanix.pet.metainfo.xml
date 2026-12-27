@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.xiaofanix.pet</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <name>XiaoFanix</name>
+  <name xml:lang="zh_CN">小梵桌宠 · XiaoFanix</name>
+  <summary>An offline desktop pet rewritten on Tauri v2</summary>
+  <summary xml:lang="zh_CN">用 Tauri v2 重写的离线桌面宠物：透明置顶、点击穿透、小梵剧场与桌面漫步</summary>
+  <description>
+    <p>
+      XiaoFanix is the Tauri v2 desktop shell of the XiaoFan desktop pet: the same offline player and
+      artwork, driven by a small Rust backend instead of an embedded browser runtime. Completely offline,
+      no network, no telemetry.
+    </p>
+    <p xml:lang="zh_CN">
+      XiaoFanix 是小梵桌宠的 Tauri v2 桌面外壳：沿用同一套离线播放器与素材，用 Rust 写得的小后端替换了
+      整包 Electron 运行时。完全离线，不联网、无遥测。
+    </p>
+  </description>
+  <developer id="io.github.yinyuan34513">
+    <name>Yinyuan34513</name>
+  </developer>
+  <launchable type="desktop-id">XiaoFanix.desktop</launchable>
+  <provides>
+    <binary>xiaofanix</binary>
+  </provides>
+  <categories>
+    <category>Game</category>
+    <category>Amusement</category>
+  </categories>
+  <url type="homepage">https://github.com/Yinyuan34513/XiaoFanix</url>
+  <url type="bugtracker">https://github.com/Yinyuan34513/XiaoFanix/issues</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.2.8" date="2026-12-25">
+      <description>
+        <p>XiaoFanix：Tauri v2 桌面外壳（Linux x86-64 deb / AppImage）。</p>
+      </description>
+    </release>
+  </releases>
+</component>

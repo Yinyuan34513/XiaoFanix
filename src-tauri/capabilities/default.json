@@ -1,0 +1,30 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "小梵桌宠窗口的桥接权限：只需事件监听与自定义命令；页面经本机回环 HTTP（http://127.0.0.1:<port>）加载",
+  "windows": [
+    "main",
+    "invite",
+    "choose"
+  ],
+  "remote": {
+    "urls": [
+      "http://127.0.0.1",
+      "http://127.0.0.1:*"
+    ]
+  },
+  "permissions": [
+    "core:default",
+    "allow-roam-debug",
+    "allow-roam-init",
+    "allow-roam-ready",
+    "allow-roam-status",
+    "allow-roam-place",
+    "allow-roam-hit",
+    "allow-roam-pick",
+    "allow-roam-invite",
+    "allow-roam-menu",
+    "allow-roam-answer",
+    "allow-roam-picked"
+  ]
+}

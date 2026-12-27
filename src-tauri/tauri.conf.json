@@ -1,0 +1,61 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "XiaoFanix",
+  "mainBinaryName": "xiaofanix",
+  "version": "0.2.8",
+  "identifier": "org.xiaofanix.pet",
+  "build": {
+    "beforeBuildCommand": "node tools/build.mjs --release && node tools/build.mjs --tauri",
+    "frontendDist": "../.build/tauri"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "deb",
+      "appimage"
+    ],
+    "category": "Game",
+    "shortDescription": "小梵桌宠 · Tauri v2 桌面版",
+    "longDescription": "小梵桌宠（XiaoFanix）是用 Tauri v2 重写的 Linux/Windows 桌面宠物：透明置顶窗口、点击穿透、托盘菜单、小梵剧场与桌面漫步，完全离线运行。",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png"
+    ],
+    "resources": {
+      "../.build/release/clips": "clips",
+      "../.build/release/player.js": "player.js",
+      "../.build/release/pet.html": "pet.html",
+      "../.build/release/preview.html": "preview.html",
+      "../.build/release/invite.html": "invite.html",
+      "../.build/release/invite.js": "invite.js",
+      "../.build/release/icon.png": "icon.png",
+      "../.build/release/choose.html": "choose.html"
+    },
+    "linux": {
+      "deb": {
+        "depends": [
+          "gstreamer1.0-plugins-base",
+          "gstreamer1.0-plugins-good",
+          "gstreamer1.0-plugins-bad",
+          "gstreamer1.0-libav"
+        ],
+        "files": {
+          "/usr/share/metainfo/org.xiaofanix.pet.metainfo.xml": "org.xiaofanix.pet.metainfo.xml",
+          "/usr/share/doc/xiaofanix/examples/xiaofanix-autostart.desktop": "xiaofanix-autostart.desktop"
+        }
+      },
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    }
+  }
+}

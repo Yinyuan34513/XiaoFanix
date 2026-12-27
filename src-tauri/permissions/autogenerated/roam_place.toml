@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-roam-place"
+description = "Enables the roam_place command without any pre-configured scope."
+commands.allow = ["roam_place"]
+
+[[permission]]
+identifier = "deny-roam-place"
+description = "Denies the roam_place command without any pre-configured scope."
+commands.deny = ["roam_place"]

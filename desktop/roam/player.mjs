@@ -26,6 +26,7 @@ video.playsInline = true
 video.preload = 'auto'
 video.addEventListener('error', () => {
   if (!video.error || !video.hasAttribute('src')) return
+  if (native && native.debug) native.debug('video error code=' + video.error.code + ' net=' + video.networkState + ' src=' + video.src)
   status('片段读取失败 · ' + video.dataset.action)
   failure = true
 })

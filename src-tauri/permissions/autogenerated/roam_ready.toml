@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-roam-ready"
+description = "Enables the roam_ready command without any pre-configured scope."
+commands.allow = ["roam_ready"]
+
+[[permission]]
+identifier = "deny-roam-ready"
+description = "Denies the roam_ready command without any pre-configured scope."
+commands.deny = ["roam_ready"]

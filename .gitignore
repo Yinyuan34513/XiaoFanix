@@ -22,6 +22,8 @@
 !/tools/
 !/docs/
 !/platforms/
+!/src-tauri/
+!/XIAOFANIX.md
 !/assets/
 /assets/*
 !/assets/manifest.json
@@ -33,6 +35,10 @@
 !/assets/clips/frames/
 /assets/clips/frames/*
 !/assets/clips/frames/*.webp
+
+# Tauri（XiaoFanix）的构建产物与生成文件
+/src-tauri/target/
+/src-tauri/gen/
 
 # 缓存、可执行文件、环境与签名
 node_modules/

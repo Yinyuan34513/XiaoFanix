@@ -7,18 +7,22 @@ import pkg from '../package.json' with { type: 'json' }
 
 const web = process.argv.includes('--web')
 const plasmoid = process.argv.includes('--plasmoid')
+// XiaoFanix：Tauri v2 壳只需要轻量引导页（pet.html / player.js / invite.* / preview.html / icon.png），
+// 135 MB 的 clips 与 frames 作为普通资源文件随包安装，不打进可执行文件。
+const tauriShell = process.argv.includes('--tauri')
 export const release = process.argv.includes('--release')
 if (release && (web || plasmoid)) throw Error('Release packaging requires the desktop build')
 export const product = release ? '小梵桌宠' : '小梵桌宠 · 开发版'
 export const appName = release ? 'xiaofan-nocturne' : pkg.name
-export const output = release ? '.build/release' : web ? '.build/web' : plasmoid ? '.build/plasmoid' : '.build/app'
+export const output = tauriShell ? '.build/tauri' : release ? '.build/release' : web ? '.build/web' : plasmoid ? '.build/plasmoid' : '.build/app'
 const src = 'desktop/roam/'
 function createDirectory(dir) {
   if (dir.includes('/')) createDirectory(dirname(dir).replaceAll('\\', '/'))
   if (!lstatSync(dir, { throwIfNoEntry: false })) mkdirSync(dir)
   if (!lstatSync(dir).isDirectory()) throw Error('Build target is not a directory: ' + dir)
 }
-createDirectory(output + '/clips/frames')
+if (tauriShell) createDirectory(output)
+else createDirectory(output + '/clips/frames')
 export const files = []
 function emit(name, bytes, from) {
   const path = output + '/' + name
@@ -48,6 +52,13 @@ async function bundle(entry, dest, node = false) {
   emit(dest, result.outputFiles[0].contents)
 }
 await bundle('player.mjs', 'player.js')
+if (tauriShell) {
+  await bundle('invite-window.mjs', 'invite.js')
+  for (const f of ['pet.html', 'invite.html', 'choose.html', 'preview.html']) emit(f, null, src + f)
+  emit('icon.png', null, 'assets/icon.png')
+  console.log('Built', output, files.length, 'files')
+  process.exit(0)
+}
 if (web) {
   emit('index.html', null, src + 'preview.html')
 } else if (plasmoid) {

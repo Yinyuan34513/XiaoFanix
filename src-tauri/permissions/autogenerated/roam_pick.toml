@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-roam-pick"
+description = "Enables the roam_pick command without any pre-configured scope."
+commands.allow = ["roam_pick"]
+
+[[permission]]
+identifier = "deny-roam-pick"
+description = "Denies the roam_pick command without any pre-configured scope."
+commands.deny = ["roam_pick"]

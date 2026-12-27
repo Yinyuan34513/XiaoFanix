@@ -1,0 +1,10 @@
+# 登录时自动启动小梵（XiaoFanix）：复制到 ~/.config/autostart/ 即可（XDG Autostart Spec）。
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=小梵桌宠
+Exec=xiaofanix
+Icon=org.xiaofanix.pet
+Terminal=false
+StartupNotify=false
+X-GNOME-Autostart-enabled=true
